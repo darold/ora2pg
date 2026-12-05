@@ -40,3 +40,10 @@ CREATE TABLE countries (
   CONSTRAINT country_id_uk UNIQUE (country_id),
   CONSTRAINT country_name_uk UNIQUE (country_name)
 );
+
+CREATE TABLE job_grades (
+  grade_level VARCHAR2(3),
+  lowest_sal  NUMBER,
+  highest_sal NUMBER
+);
+ALTER TABLE job_grades ADD CONSTRAINT job_grades_pk PRIMARY KEY (grade_level) ENABLE VALIDATE;

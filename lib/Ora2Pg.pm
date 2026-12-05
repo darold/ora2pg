@@ -3628,8 +3628,7 @@ sub read_schema_from_file
 			# We can just have one primary key constraint
 			if ($tb_def =~ s/CONSTRAINT\s+([^\s]+)\s+PRIMARY KEY//is) {
 				my $constname = lc($1);
-				$tb_def =~ s/^[^\(]+//;
-				$tb_def =~ s/\);$//s;
+				$tb_def = _primary_key_from_file($tb_def);
 				if ( $tb_def =~ s/USING\s+INDEX\s+TABLESPACE\s+([^\s]+).*//s) {
 					$tb_def =~ s/\s+$//;
 					if ($self->{use_tablespace}) {
@@ -3708,8 +3707,7 @@ sub read_schema_from_file
 			# We can just have one primary key constraint
 			if ($tb_def =~ s/CONSTRAINT\s+([^\s]+)\s+PRIMARY KEY//is) {
 				my $constname = lc($1);
-				$tb_def =~ s/^[^\(]+//;
-				$tb_def =~ s/\);$//s;
+				$tb_def = _primary_key_from_file($tb_def);
 				if ( $tb_def =~ s/USING\s+INDEX\s+TABLESPACE\s+([^\s]+).*//s) {
 					$tb_def =~ s/\s+$//;
 					if ($self->{use_tablespace}) {
@@ -3739,6 +3737,28 @@ sub read_schema_from_file
 
 	# Extract comments
 	$self->read_comment_from_file();
+}
+
+# Return the column list of a primary key read from an ALTER TABLE ... ADD
+# [(] CONSTRAINT name PRIMARY KEY ... statement, the part following PRIMARY KEY
+# is given. An USING INDEX [TABLESPACE] clause is kept, Oracle physical
+# attributes, constraint states and the closing parenthesis of ADD ( ... )
+# are removed.
+sub _primary_key_from_file
+{
+	my $def = shift;
+
+	$def =~ s/^[^\(]+//;
+	return '' if ($def !~ s/^(\([^\)]+\))\s*//s);
+	my $cols = $1;
+	my $using = '';
+	if ($def =~ /\bUSING\s+INDEX\b.*?\bTABLESPACE\s+([^\s\);]+)/is) {
+		$using = " USING INDEX TABLESPACE $1";
+	} elsif ($def =~ /\bUSING\s+INDEX\s+([^\s\(\);]+)/is && $1 !~ /^(PCTFREE|INITRANS|MAXTRANS|STORAGE|COMPUTE|LOGGING|NOLOGGING|ENABLE|DISABLE|VALIDATE|NOVALIDATE|LOCAL|GLOBAL|REVERSE|COMPRESS|NOCOMPRESS|PARALLEL|NOPARALLEL|VISIBLE|INVISIBLE)$/i) {
+		$using = " USING INDEX $1";
+	}
+
+	return $cols . $using;
 }
 
 sub read_comment_from_file
