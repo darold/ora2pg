@@ -4193,6 +4193,129 @@ sub read_dblink_from_file
 }
 
 
+sub read_job_from_file
+{
+	my $self = shift;
+
+	# Load file in a single string
+	my $content = $self->_get_ddl_from_file();
+
+	# Clear content from comment for better parsing, keep text constants
+	$self->_remove_comments(\$content, 1);
+	$content =~  s/\%ORA2PG_COMMENT\d+\%//gs;
+
+	my $num = 0;
+	while ($content =~ /\b(DBMS_JOB\s*\.\s*SUBMIT|DBMS_SCHEDULER\s*\.\s*CREATE_JOB)\s*\(/is)
+	{
+		my $call = uc($1);
+		$call =~ s/\s+//g;
+		# Extract the argument list up to the matching closing parenthesis,
+		# parenthesis and commas inside a string literal are ignored.
+		my ($args, $rest) = _get_call_arguments($');
+		last if (!defined $args);
+		$content = $rest;
+		$num++;
+
+		# Positional and named arguments
+		my @pos = ();
+		my %named = ();
+		foreach my $a (@$args)
+		{
+			if ($a =~ /^([a-z_0-9]+)\s*=>\s*(.*)$/is) {
+				$named{lc($1)} = $2;
+			} else {
+				push(@pos, $a);
+			}
+		}
+
+		my ($name, $what, $interval, $exectime, $ends);
+		if ($call eq 'DBMS_JOB.SUBMIT')
+		{
+			# DBMS_JOB.SUBMIT(job, what, next_date, interval, no_parse, instance, force)
+			$name     = $num;
+			$what     = $named{what} // $pos[1];
+			$exectime = $named{next_date} // $pos[2];
+			$interval = $named{interval} // $pos[3];
+		}
+		else
+		{
+			# DBMS_SCHEDULER.CREATE_JOB(job_name, job_type, job_action,
+			#    number_of_arguments, start_date, repeat_interval, end_date, ...)
+			$name     = $named{job_name} // $pos[0];
+			$what     = $named{job_action} // $pos[2];
+			$exectime = $named{start_date} // $pos[4];
+			$interval = $named{repeat_interval} // $pos[5];
+			$ends     = $named{end_date} // $pos[6];
+		}
+		foreach my $v ($name, $what, $interval) {
+			next if (!defined $v);
+			$v =~ s/^'(.*)'$/$1/s;
+			$v =~ s/''/'/gs;
+		}
+		next if (!defined $name || $name eq '');
+		$name =~ s/"//g;
+		$self->{job}{$name}{what} = $what // '';
+		$self->{job}{$name}{interval} = $interval // '';
+		$self->{job}{$name}{exectime} = $exectime if (defined $exectime && $exectime ne '');
+		$self->{job}{$name}{ends} = $ends if (defined $ends && $ends ne '');
+		$self->{job}{$name}{code} = "$call(" . join(', ', @$args) . ");";
+	}
+}
+
+# Split the arguments of a function call, $str starts just after the opening
+# parenthesis. Returns an array ref of trimmed arguments and the string that
+# follows the closing parenthesis, or undef if the call is not terminated.
+sub _get_call_arguments
+{
+	my $str = shift;
+
+	my @args = ();
+	my $cur = '';
+	my $level = 0;
+	my $inquote = 0;
+	my @chars = split(//, $str);
+	for (my $i = 0; $i <= $#chars; $i++)
+	{
+		my $c = $chars[$i];
+		if ($inquote)
+		{
+			$cur .= $c;
+			if ($c eq "'")
+			{
+				# A doubled quote is an escaped quote
+				if ($i < $#chars && $chars[$i+1] eq "'") {
+					$cur .= $chars[++$i];
+				} else {
+					$inquote = 0;
+				}
+			}
+			next;
+		}
+		if ($c eq "'") {
+			$inquote = 1;
+		} elsif ($c eq '(') {
+			$level++;
+		} elsif ($c eq ')') {
+			if ($level == 0)
+			{
+				$cur =~ s/^\s+|\s+$//gs;
+				push(@args, $cur) if ($cur ne '' || $#args >= 0);
+				return (\@args, join('', @chars[$i+1 .. $#chars]));
+			}
+			$level--;
+		} elsif ($c eq ',' && $level == 0) {
+			$cur =~ s/^\s+|\s+$//gs;
+			push(@args, $cur);
+			$cur = '';
+			next;
+		}
+		$cur .= $c;
+	}
+
+	return;
+}
+
+
 =head2 _views
 
 This function is used to retrieve all views information.
