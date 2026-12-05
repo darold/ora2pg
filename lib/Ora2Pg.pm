@@ -3503,50 +3503,52 @@ sub read_schema_from_file
 				}
 			}
 		}
-		elsif ($content =~ s/CREATE\s+(UNIQUE|BITMAP)?\s*INDEX\s+([^\s]+)\s+ON\s+([^\s\(]+)\s*\((.*)\)//is)
+		elsif ($content =~ s/CREATE\s+(UNIQUE|BITMAP)?\s*INDEX\s+([^\s]+)\s+ON\s+([^\s\(]+)\s*\((.*)//is)
 		{
 			my $is_unique = $1;
 			my $idx_name = $2;
 			my $tb_name = $3;
-			my $idx_def = $4;
+			# Separate the column list from the index attributes that follow it
+			my ($idx_def, $idx_opt) = _split_parenthesis($4);
 			$idx_name =~ s/"//gs;
 			$tb_name =~ s/\s+/ /gs;
 			$idx_def =~ s/\s+/ /gs;
-			$idx_def =~ s/\s*nologging//is;
-			$idx_def =~ s/STORAGE\s*\([^\)]+\)\s*//is;
-			$idx_def =~ s/COMPRESS(\s+\d+)?\s*//is;
-			$idx_def =~ s/\)\s*WITH\s*\(.*//is;
-			$idx_def =~ s/\s+ASC\b//is;
+			$idx_def =~ s/\s+ASC\b//igs;
 			$idx_def =~ s/^\s+//s;
 			$idx_def =~ s/\s+$//is;
+			$idx_opt =~ s/\s+/ /gs;
+			$idx_opt =~ s/;\s*$//s;
 			# look include information
-			if ($idx_def =~ s/\s*\)\s*(INCLUDE|INCLUDING)\s*\(([^\)]+)//is)
+			if ($idx_opt =~ s/^\s*(INCLUDE|INCLUDING)\s*\(([^\)]+)\)//is)
 			{
 				my $include = $2;
 				$include =~ s/\s+//g;
 				push(@{$self->{tables}{$tb_name}{idx_type}{$idx_name}{type_include}}, split(/\s*,\s*/, $include));
 			}
 			# look for storage information
-			if ($idx_def =~ s/TABLESPACE\s*([^\s]+)\s*//is)
+			if ($idx_opt =~ s/TABLESPACE\s*([^\s]+)\s*//is)
 			{
 				$self->{tables}{$tb_name}{idx_tbsp}{$idx_name} = $1;
 				$self->{tables}{$tb_name}{idx_tbsp}{$idx_name} =~ s/"//gs;
 			}
-			if ($idx_def =~ s/ONLINE\s*//is) {
+			if ($idx_opt =~ s/\bONLINE\b\s*//is) {
 				$self->{tables}{$tb_name}{concurrently}{$idx_name} = 1;
 			}
-			if ($idx_def =~ s/INDEXTYPE\s+IS\s+.*SPATIAL_INDEX//is)
+			if ($idx_opt =~ s/INDEXTYPE\s+IS\s+.*SPATIAL_INDEX//is)
 			{
 				$self->{tables}{$tb_name}{spatial}{$idx_name} = 1;
 				$self->{tables}{$tb_name}{idx_type}{$idx_name}{type} = 'SPATIAL INDEX';
 				$self->{tables}{$tb_name}{idx_type}{$idx_name}{type_name} = 'SPATIAL_INDEX';
 			}
-			if ($idx_def =~ s/layer_gtype=([^\s,]+)//is) {
+			if ($idx_opt =~ s/layer_gtype=([^\s,'\)]+)//is) {
 				$self->{tables}{$tb_name}{idx_type}{$idx_name}{type_constraint} = uc($1);
 			}
-			if ($idx_def =~ s/sdo_indx_dims=(\d)//is) {
+			if ($idx_opt =~ s/sdo_indx_dims=(\d)//is) {
 				$self->{tables}{$tb_name}{idx_type}{$idx_name}{type_dims} = $1;
 			}
+			# Other attributes (PCTFREE, STORAGE, COMPUTE STATISTICS, NOLOGGING,
+			# COMPRESS, WITH (...), ...) have no PostgreSQL equivalent and are
+			# not exported.
 			if ($is_unique eq 'BITMAP')
 			{
 				$is_unique = '';
@@ -3630,9 +3632,11 @@ sub read_schema_from_file
 				my $constname = lc($1);
 				$tb_def = _primary_key_from_file($tb_def);
 				if ( $tb_def =~ s/USING\s+INDEX\s+TABLESPACE\s+([^\s]+).*//s) {
+					my $tbspace = $1;
+					$tbspace =~ s/"//g;
 					$tb_def =~ s/\s+$//;
 					if ($self->{use_tablespace}) {
-						my $tbspace_move = "ALTER INDEX $constname SET TABLESPACE $1";
+						my $tbspace_move = "ALTER INDEX $constname SET TABLESPACE $tbspace";
 						push(@{$self->{tables}{$tb_name}{alter_index}}, $tbspace_move);
 					}
 					push(@{$self->{tables}{$tb_name}{alter_table}}, "ADD CONSTRAINT $constname PRIMARY KEY " . lc($tb_def));
@@ -3709,9 +3713,11 @@ sub read_schema_from_file
 				my $constname = lc($1);
 				$tb_def = _primary_key_from_file($tb_def);
 				if ( $tb_def =~ s/USING\s+INDEX\s+TABLESPACE\s+([^\s]+).*//s) {
+					my $tbspace = $1;
+					$tbspace =~ s/"//g;
 					$tb_def =~ s/\s+$//;
 					if ($self->{use_tablespace}) {
-						my $tbspace_move = "ALTER INDEX $constname SET TABLESPACE $1";
+						my $tbspace_move = "ALTER INDEX $constname SET TABLESPACE $tbspace";
 						push(@{$self->{tables}{$tb_name}{alter_index}}, $tbspace_move);
 					}
 					push(@{$self->{tables}{$tb_name}{alter_table}}, "ADD CONSTRAINT $constname PRIMARY KEY " . lc($tb_def));
@@ -3737,6 +3743,33 @@ sub read_schema_from_file
 
 	# Extract comments
 	$self->read_comment_from_file();
+}
+
+# Split a string that starts just after an opening parenthesis into the
+# text before the matching closing parenthesis and the text after it.
+# Parenthesis inside string literals or quoted identifiers are ignored.
+sub _split_parenthesis
+{
+	my $str = shift;
+
+	my $level = 0;
+	my $quote = '';
+	for (my $i = 0; $i < length($str); $i++)
+	{
+		my $c = substr($str, $i, 1);
+		if ($quote) {
+			$quote = '' if ($c eq $quote);
+		} elsif ($c eq "'" || $c eq '"') {
+			$quote = $c;
+		} elsif ($c eq '(') {
+			$level++;
+		} elsif ($c eq ')') {
+			return (substr($str, 0, $i), substr($str, $i+1)) if ($level == 0);
+			$level--;
+		}
+	}
+
+	return ($str, '');
 }
 
 # Return the column list of a primary key read from an ALTER TABLE ... ADD
@@ -9391,12 +9424,6 @@ sub export_table
 		       				.  " " .$self->quote_object_name($tbname)
 						. " OWNER TO " .  $self->quote_object_name($owner) . ";\n";
 		}
-		if (exists $self->{tables}{$table}{alter_index} && $self->{tables}{$table}{alter_index})
-		{
-			foreach (@{$self->{tables}{$table}{alter_index}}) {
-				$sql_output .= "$_;\n";
-			}
-		}
 		my $export_indexes = 1;
 
 		if ((!$self->{tables}{$table}{table_info}{partitioned} || $self->{pg_version} >= 11
@@ -9431,6 +9458,14 @@ sub export_table
 			$obj_type =~ s/UNLOGGED //;
 			foreach (@{$self->{tables}{$table}{alter_table}}) {
 				$sql_output .= "\nALTER $obj_type $tbname $_;\n";
+			}
+		}
+		# Indexes created by the constraints above must exist before
+		# their tablespace can be changed.
+		if (exists $self->{tables}{$table}{alter_index} && $self->{tables}{$table}{alter_index})
+		{
+			foreach (@{$self->{tables}{$table}{alter_index}}) {
+				$sql_output .= "$_;\n";
 			}
 		}
 		$ib++;
