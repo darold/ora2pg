@@ -1,0 +1,1 @@
+ora2pg -i -t JOB dies: method read_job_from_file() is called by export_job() but is not defined

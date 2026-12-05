@@ -1,0 +1,27 @@
+CREATE OR REPLACE TYPE address_t AS OBJECT (
+  street  VARCHAR2(60),
+  city    VARCHAR2(30),
+  zip     VARCHAR2(10)
+);
+/
+CREATE OR REPLACE TYPE phone_list_t AS VARRAY(5) OF VARCHAR2(20);
+/
+CREATE OR REPLACE TYPE num_tab_t AS TABLE OF NUMBER;
+/
+CREATE OR REPLACE TYPE address_tab_t IS TABLE OF address_t;
+/
+CREATE OR REPLACE TYPE person_t AS OBJECT (
+  id       NUMBER(10),
+  name     VARCHAR2(50),
+  birth    DATE,
+  addr     address_t,
+  MEMBER FUNCTION age RETURN NUMBER
+) NOT FINAL;
+/
+CREATE OR REPLACE TYPE BODY person_t AS
+  MEMBER FUNCTION age RETURN NUMBER IS
+  BEGIN
+    RETURN TRUNC(MONTHS_BETWEEN(SYSDATE, birth) / 12);
+  END;
+END;
+/

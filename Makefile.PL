@@ -1512,7 +1512,7 @@ WriteMakefile(
     'MAN3PODS'     => { 'doc/Ora2Pg.pod' => 'blib/man3/ora2pg.3' },
     'DESTDIR'      => $PREFIX,
     'INSTALLDIRS'  => $ENV{INSTALLDIRS},
-    'clean'        => {FILES => "$DEST_CONF_FILE lib/blib/"},
+    'clean'        => {FILES => "$DEST_CONF_FILE lib/blib/ temp_pass2_file.dat"},
     'PREREQ_PM'    => {DBI => 0},
     'META_MERGE'   => {
 	resources  => {
