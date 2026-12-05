@@ -12168,8 +12168,18 @@ sub _get_primary_keys
 
 	my $out = '';
 
-	# Set the unique (and primary) key definition 
+	# Column list of the primary key to exclude unique constraints that are
+	# defined on the same columns.
+	my $pkcols = '';
 	foreach my $consname (keys %$unique_key)
+	{
+		next if ($unique_key->{$consname}{type} ne 'P');
+		$pkcols = lc(join(',', @{$unique_key->{$consname}{columns}}));
+	}
+
+	# Set the unique (and primary) key definition, primary key first then
+	# in constraint name order to always produce the same output.
+	foreach my $consname (sort { ($unique_key->{$b}{type} eq 'P') <=> ($unique_key->{$a}{type} eq 'P') || $a cmp $b } keys %$unique_key)
 	{
 		next if ($self->{pkey_in_create} && ($unique_key->{$consname}{type} ne 'P'));
 		my $constype =   $unique_key->{$consname}{type};
@@ -12226,8 +12236,18 @@ sub _create_unique_keys
 
 	my $partitions_list = $self->{partitions_list};
 
-	# Set the unique (and primary) key definition 
+	# Column list of the primary key to exclude unique constraints that are
+	# defined on the same columns.
+	my $pkcols = '';
 	foreach my $consname (keys %$unique_key)
+	{
+		next if ($unique_key->{$consname}{type} ne 'P');
+		$pkcols = lc(join(',', @{$unique_key->{$consname}{columns}}));
+	}
+
+	# Set the unique (and primary) key definition, primary key first then
+	# in constraint name order to always produce the same output.
+	foreach my $consname (sort { ($unique_key->{$b}{type} eq 'P') <=> ($unique_key->{$a}{type} eq 'P') || $a cmp $b } keys %$unique_key)
 	{
 		next if ($self->{pkey_in_create} && ($unique_key->{$consname}{type} eq 'P'));
 		my $constype =   $unique_key->{$consname}{type};
@@ -12238,7 +12258,7 @@ sub _create_unique_keys
 		my @conscols = @{$unique_key->{$consname}{columns}};
 
 		# Exclude unique index used in PK when column list is the same
-		next if (($constype eq 'U') && exists $pkcollist{$table} && ($pkcollist{$table} eq join(",", @conscols)));
+		next if (($constype eq 'U') && $pkcols && ($pkcols eq lc(join(',', @conscols))));
 
 		my %constypenames = ('U' => 'UNIQUE', 'P' => 'PRIMARY KEY');
 		my $constypename = $constypenames{$constype};

@@ -29,8 +29,8 @@ CREATE TABLE departments (
 	manager_id integer,
 	location_id smallint
 ) ;
-ALTER TABLE departments ADD UNIQUE (department_name);
 ALTER TABLE departments ADD PRIMARY KEY (department_id);
+ALTER TABLE departments ADD UNIQUE (department_name);
 
 ALTER TABLE departments ADD CONSTRAINT dept_mgr_fk FOREIGN KEY (manager_id) REFERENCES employees (employee_id) ON DELETE CASCADE;
 
@@ -45,8 +45,8 @@ CREATE TABLE employees (
 	department_id smallint,
 	manager_id integer
 ) ;
-ALTER TABLE employees ADD UNIQUE (email);
 ALTER TABLE employees ADD PRIMARY KEY (employee_id);
+ALTER TABLE employees ADD UNIQUE (email);
 ALTER TABLE employees ADD CONSTRAINT o2pc_salary_salary CHECK (salary > 0);
 
 ALTER TABLE employees ADD CONSTRAINT emp_manager_fk FOREIGN KEY (manager_id) REFERENCES employees (employee_id) ON DELETE SET NULL;
@@ -64,4 +64,12 @@ ALTER TABLE job_history ADD CONSTRAINT jhist_date_ck_end_date CHECK (end_date > 
 ALTER TABLE job_history ADD CONSTRAINT jhist_pk PRIMARY KEY (employee_id, start_date;
 
 ALTER TABLE job_history ADD CONSTRAINT jhist_emp_fk FOREIGN KEY (employee_id) REFERENCES employees (employee_id);
+
+
+CREATE TABLE countries (
+	country_id char(2) NOT NULL,
+	country_name varchar(40)
+) ;
+ALTER TABLE countries ADD PRIMARY KEY (country_id);
+ALTER TABLE countries ADD UNIQUE (country_name);
 ALTER TABLE employees ADD CONSTRAINT emp_dept_fk FOREIGN KEY (department_id) REFERENCES departments(department_id) ON DELETE NO ACTION INITIALLY IMMEDIATE;

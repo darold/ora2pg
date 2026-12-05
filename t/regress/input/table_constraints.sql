@@ -31,3 +31,12 @@ CREATE TABLE job_history (
 );
 ALTER TABLE job_history ADD CONSTRAINT jhist_pk PRIMARY KEY (employee_id, start_date);
 ALTER TABLE job_history ADD CONSTRAINT jhist_emp_fk FOREIGN KEY (employee_id) REFERENCES employees (employee_id);
+
+-- A unique constraint on the primary key columns is redundant
+CREATE TABLE countries (
+  country_id   CHAR(2) NOT NULL,
+  country_name VARCHAR2(40),
+  CONSTRAINT country_c_id_pk PRIMARY KEY (country_id),
+  CONSTRAINT country_id_uk UNIQUE (country_id),
+  CONSTRAINT country_name_uk UNIQUE (country_name)
+);
