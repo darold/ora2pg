@@ -3616,16 +3616,10 @@ sub read_schema_from_file
 					$tid++;
 					$self->{tables}{$tb_name}{internal_id} = $tid;
 				}
-				push(@{$self->{tables}{$tb_name}{alter_table}}, "ADD CONSTRAINT \L$constname\E FOREIGN KEY $2");
-				if ($other_def =~ /(ON\s+DELETE\s+(?:NO ACTION|RESTRICT|CASCADE|SET NULL))/is) {
-					$self->{tables}{$tb_name}{alter_table}[-1] .= " $1";
-				}
-				if ($other_def =~ /(ON\s+UPDATE\s+(?:NO ACTION|RESTRICT|CASCADE|SET NULL))/is) {
-					$self->{tables}{$tb_name}{alter_table}[-1] .= " $1";
-				}
-				my $validate = '';
-				$validate = ' NOT VALID' if ( $other_def =~ /NOVALIDATE/is);
-				$self->{tables}{$tb_name}{alter_table}[-1] .= $validate;
+				# Register the foreign key like the ones declared in the
+				# CREATE TABLE statement, they are exported after all tables
+				# and with their DEFERRABLE / INITIALLY DEFERRED attributes.
+				$self->_parse_constraint($tb_name, '', "$constname FOREIGN KEY $2 \U$other_def\E");
 			}
 			# We can just have one primary key constraint
 			if ($tb_def =~ s/CONSTRAINT\s+([^\s]+)\s+PRIMARY KEY//is) {
@@ -3697,16 +3691,10 @@ sub read_schema_from_file
 					$tid++;
 					$self->{tables}{$tb_name}{internal_id} = $tid;
 				}
-				push(@{$self->{tables}{$tb_name}{alter_table}}, "ADD CONSTRAINT \L$constname\E FOREIGN KEY $2");
-				if ($other_def =~ /(ON\s+DELETE\s+(?:NO ACTION|RESTRICT|CASCADE|SET NULL))/is) {
-					$self->{tables}{$tb_name}{alter_table}[-1] .= " $1";
-				}
-				if ($other_def =~ /(ON\s+UPDATE\s+(?:NO ACTION|RESTRICT|CASCADE|SET NULL))/is) {
-					$self->{tables}{$tb_name}{alter_table}[-1] .= " $1";
-				}
-				my $validate = '';
-				$validate = ' NOT VALID' if ( $other_def =~ /NOVALIDATE/is);
-				$self->{tables}{$tb_name}{alter_table}[-1] .= $validate;
+				# Register the foreign key like the ones declared in the
+				# CREATE TABLE statement, they are exported after all tables
+				# and with their DEFERRABLE / INITIALLY DEFERRED attributes.
+				$self->_parse_constraint($tb_name, '', "$constname FOREIGN KEY $2 \U$other_def\E");
 			}
 			# We can just have one primary key constraint
 			if ($tb_def =~ s/CONSTRAINT\s+([^\s]+)\s+PRIMARY KEY//is) {
