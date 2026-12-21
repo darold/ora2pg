@@ -984,6 +984,31 @@ confirm () {
     fi
 }
 
+# Function used to import foreign keys
+import_fkeys () {
+	if [ -r "$NAMESPACE/schema/tables/FKEYS_table.sql" ]; then
+		if confirm "Would you like to import foreign keys from $NAMESPACE/schema/tables/FKEYS_table.sql?" ; then
+			if [ -z "$IMPORT_JOBS" ]; then
+				echo "Running: psql$DB_HOST$DB_PORT -U $DB_OWNER -d $DB_NAME -f $NAMESPACE/schema/tables/FKEYS_table.sql"
+				if [ $DEBUG -eq 0 ]; then
+					psql$DB_HOST$DB_PORT -U $DB_OWNER -d $DB_NAME -f $NAMESPACE/schema/tables/FKEYS_table.sql
+					if [ $? -ne 0 ]; then
+						die "can not import foreign keys."
+					fi
+				fi
+			else
+				echo "Running: ora2pg$IMPORT_JOBS -c config/ora2pg.conf -t LOAD -i $NAMESPACE/schema/tables/FKEYS_table.sql"
+				if [ $DEBUG -eq 0 ]; then
+					ora2pg$IMPORT_JOBS -c config/ora2pg.conf -t LOAD -i $NAMESPACE/schema/tables/FKEYS_table.sql
+					if [ $? -ne 0 ]; then
+						die "can not import foreign keys."
+					fi
+				fi
+			fi
+		fi
+	fi
+}
+
 # Function used to import constraints and indexes
 import_constraints () {
 	if [ -r "$NAMESPACE/schema/tables/INDEXES_table.sql" ]; then
@@ -1030,27 +1055,7 @@ import_constraints () {
 		fi
 	fi
 
-	if [ -r "$NAMESPACE/schema/tables/FKEYS_table.sql" ]; then
-		if confirm "Would you like to import foreign keys from $NAMESPACE/schema/tables/FKEYS_table.sql?" ; then
-			if [ -z "$IMPORT_JOBS" ]; then
-				echo "Running: psql$DB_HOST$DB_PORT -U $DB_OWNER -d $DB_NAME -f $NAMESPACE/schema/tables/FKEYS_table.sql"
-				if [ $DEBUG -eq 0 ]; then
-					psql$DB_HOST$DB_PORT -U $DB_OWNER -d $DB_NAME -f $NAMESPACE/schema/tables/FKEYS_table.sql
-					if [ $? -ne 0 ]; then
-						die "can not import foreign keys."
-					fi
-				fi
-			else
-				echo "Running: ora2pg$IMPORT_JOBS -c config/ora2pg.conf -t LOAD -i $NAMESPACE/schema/tables/FKEYS_table.sql"
-				if [ $DEBUG -eq 0 ]; then
-					ora2pg$IMPORT_JOBS -c config/ora2pg.conf -t LOAD -i $NAMESPACE/schema/tables/FKEYS_table.sql
-					if [ $? -ne 0 ]; then
-						die "can not import foreign keys."
-					fi
-				fi
-			fi
-		fi
-	fi
+	import_fkeys
 
 	if [ -r "$NAMESPACE/schema/tables/FTS_INDEXES_table.sql" ]; then
 		if confirm "Would you like to import FTS indexes from $NAMESPACE/schema/tables/FTS_INDEXES_table.sql?" ; then
@@ -1333,6 +1338,9 @@ if [ $IMPORT_SCHEMA -eq 0 ]; then
 	# remove command line option from the DSN string
 	pgdsn_defined=`echo "$pgdsn_defined" | sed 's/ -. //g'`
 
+	# Look if foreign keys are dropped during data import
+	drop_fkey=`grep -iE "^[[:space:]]*DROP_FKEY[[:space:]]+1" config/ora2pg.conf`
+
 	# If data file is present propose to import data
 	if [ -r "$NAMESPACE/data/data.sql" ]; then
 		if confirm "Would you like to import data from $NAMESPACE/data/data.sql?" ; then
@@ -1341,6 +1349,13 @@ if [ $IMPORT_SCHEMA -eq 0 ]; then
 				psql$DB_HOST$DB_PORT -U $DB_OWNER -d $DB_NAME -f $NAMESPACE/data/data.sql
 				if [ $? -ne 0 ]; then
 					die "an error occurs when importing file $NAMESPACE/data/data.sql."
+				fi
+			fi
+			# With DROP_FKEY the data file drops the foreign keys, reload them
+			# unless they will be imported with the other constraints after data
+			if [ $NO_CONSTRAINTS -eq 0 ] && [ "a$drop_fkey" != "a" ]; then
+				if [ $IMPORT_DATA -eq 1 ] || [ $IMPORT_INDEXES_AFTER -eq 0 ]; then
+					import_fkeys
 				fi
 			fi
 		fi
