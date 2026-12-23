@@ -2033,6 +2033,8 @@ sub replace_oracle_function
 		# REGEX_SUBSTR( string, pattern, pos, num ) translation
 		$str =~ s/\bREGEXP_SUBSTR\s*\(\s*([^\)]+)\s*\)/convert_regex_substr($class, $1)/iges;
 
+		# REGEXP_REPLACE( string, pattern ) removes the matches, PostgreSQL needs the empty replacement
+		$str =~ s/\b(REGEXP_REPLACE\s*\(\s*[^,\)]+,[^,\)]+?)\s*\)/$1, '')/igs;
 		# Always append 'g' modifier to regexp_replace, this is the default with Oracle
 		$str =~ s/\b(REGEXP_REPLACE\s*\(\s*[^\)]+)\s*\)/$1, 'g')/igs;
 
