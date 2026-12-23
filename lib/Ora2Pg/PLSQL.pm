@@ -2580,6 +2580,9 @@ sub replace_sql_type
 	# Remove precision for RAW|BLOB as type modifier is not allowed for type "bytea"
 	$str =~ s/\b(RAW|BLOB)\s*\(\s*\d+\s*\)/$1/igs;
 
+	# Remove precision for FLOAT as type modifier is not allowed for type "double precision"
+	$str =~ s/\b(FLOAT)\s*\(\s*(?:\d+|\*)\s*\)/$1/igs;
+
 	# Replace type with precision
 	my @ora_type = keys %{$class->{data_type}};
 	map { s/\(/\\\(/; s/\)/\\\)/; } @ora_type;
