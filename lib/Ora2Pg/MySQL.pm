@@ -1397,7 +1397,9 @@ sub replace_sql_type
 		$mysqltype_regex .= quotemeta($_) . '|';
 	}
 	$mysqltype_regex =~ s/\|$//;
-	while ($str =~ /(.*)\b($mysqltype_regex)\s*\(([^\)]+)\)/i)
+	# Always take the first type of the string as the substitutions
+	# below are applied to the first occurrence of the type.
+	while ($str =~ /^(.*?)\b($mysqltype_regex)\s*\(([^\)]+)\)/is)
 	{
 		my $backstr = $1;
 		my $type = uc($2);
@@ -1405,8 +1407,7 @@ sub replace_sql_type
 		if (uc($type) eq 'ENUM')
 		{
 			# Prevent from infinit loop
-			$str =~ s/\(/\%\|/s;
-			$str =~ s/\)/\%\|\%/s;
+			$str =~ s/\b(\Q$type\E\s*)\(/$1\%\|/is;
 			next;
 		}
 		if (exists $self->{data_type}{"$type($args)"}) {
@@ -1453,8 +1454,7 @@ sub replace_sql_type
 			}
 		} else {
 			# Prevent from infinit loop
-			$str =~ s/\(/\%\|/s;
-			$str =~ s/\)/\%\|\%/s;
+			$str =~ s/\b(\Q$type\E\s*)\(/$1\%\|/is;
 		}
 	}
 	$str =~ s/\%\|\%/\)/gs;

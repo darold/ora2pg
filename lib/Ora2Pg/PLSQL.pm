@@ -2590,7 +2590,9 @@ sub replace_sql_type
 	map { s/\(/\\\(/; s/\)/\\\)/; } @ora_type;
 	my $oratype_regex = join('|', @ora_type);
 
-	while ($str =~ /(.*)\b($oratype_regex)\s*\(([^\)]+)\)/i)
+	# Always take the first type of the string as the substitutions
+	# below are applied to the first occurrence of the type.
+	while ($str =~ /^(.*?)\b($oratype_regex)\s*\(([^\)]+)\)/is)
 	{
 		my $backstr = $1;
 		my $type = uc($2);
@@ -2693,8 +2695,7 @@ sub replace_sql_type
 		else
 		{
 			# Prevent from infinit loop
-			$str =~ s/\(/\%\|/s;
-			$str =~ s/\)/\%\|\%/s;
+			$str =~ s/\b(\Q$type\E\s*)\(/$1\%\|/is;
 		}
 	}
 	$str =~ s/\%\|\%/\)/gs;
