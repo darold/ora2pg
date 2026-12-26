@@ -2634,6 +2634,8 @@ sub replace_sql_type
 					$str =~ s/(INTERVAL\s+DAY\s+TO\s+SECOND)\s*\(\d+\)/$1(6)/i;
 				}
 			}
+			# Prevent from infinite loop when this is not a data type
+			$str =~ s/\b(INTERVAL\s*)\(([^\)]+)\)/$1\%\|$2\%\|\%/is;
 		}
 		elsif ($type eq "NUMBER")
 		{
