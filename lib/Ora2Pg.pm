@@ -15432,13 +15432,16 @@ sub _extract_functions
 	my ($self, $content) = @_;
 
 	my @lines = split(/\n/s, $content);
+	my @code = split(/\n/s, $self->_mask_plsql_code($content));
 	my @functions = ('');
 	my $before = '';
 	my $fcname =  '';
 	my $type = '';
+	# Routines not closed yet, a local routine comes after the one that declares it
+	my @opened = ();
 	for (my $i = 0; $i <= $#lines; $i++)
 	{ 
-		if ($lines[$i] =~ /^(?:CREATE|CREATE OR REPLACE)?\s*(?:NONEDITIONABLE|EDITIONABLE)?\s*(FUNCTION|PROCEDURE)\s+([\w\$\-\."\x80-\xff]+)(.*)/i)
+		if (($code[$i] || '') =~ /\b(?:FUNCTION|PROCEDURE)\b/i && $lines[$i] =~ /^(?:CREATE|CREATE OR REPLACE)?\s*(?:NONEDITIONABLE|EDITIONABLE)?\s*(FUNCTION|PROCEDURE)\s+([\w\$\-\."\x80-\xff]+)(.*)/i)
 		{
 			$type = uc($1);
 			$fcname = $2;
@@ -15446,6 +15449,12 @@ sub _extract_functions
 			$fcname =~ s/^.*\.//;
 			$fcname =~ s/"//g;
 			$type = 'FUNCTION' if (!$self->{pg_supports_procedure});
+			if ($#opened >= 0 && $opened[-1]{step} eq 'DECLARE') {
+				# Move the comments of a local routine with it
+				$before = $1 if ($functions[$opened[-1]{idx}] =~ s/((?:^\s*\%ORA2PG_COMMENT\d+\%[^\S\n]*\n)+)\z//m);
+			} else {
+				@opened = ();
+			}
 			if ($before) {
 				push(@functions, "$before\n");
 				$functions[-1] .= "$type $fcname $after\n";
@@ -15453,17 +15462,88 @@ sub _extract_functions
 				push(@functions, "$type $fcname $after\n");
 			}
 			$before = '';
+			push(@opened, { 'idx' => $#functions, 'name' => $fcname, 'step' => 'HEADER', 'level' => 0 });
 		} elsif ($fcname) {
-			$functions[-1] .= "$lines[$i]\n";
+			$functions[$opened[-1]{idx}] .= "$lines[$i]\n";
 		} else {
 			$before .= "$lines[$i]\n";
 		}
-		$fcname = '' if ($lines[$i] =~ /^\s*END\s+["]*\Q$fcname\E["]*\b/i);
+
+		$self->_follow_routine($opened[-1], $code[$i]) if ($#opened >= 0);
+		# At the end of a local routine go back to the one that declares it
+		if ($lines[$i] =~ /^\s*END\s+["]*\Q$fcname\E["]*\b/i || ($#opened > 0 && $opened[-1]{step} eq 'END'))
+		{
+			pop(@opened);
+			$fcname = ($#opened >= 0) ? $opened[-1]{name} : '';
+		}
 	}
 
 	map { s/\bEND\s+(?!IF|LOOP|CASE|INTO|FROM|END|,)[\w"\$\x80-\xff]+\s*;/END;/igs; } @functions;
 
 	return @functions;
+}
+
+=head2 _mask_plsql_code
+
+This function blanks everything in PL/SQL code that could be taken for the
+BEGIN or the END of a routine: comments, constants, quoted identifiers and
+the END of the IF and LOOP blocks. The number of lines doesn't change.
+
+=cut
+
+sub _mask_plsql_code
+{
+	my ($self, $code) = @_;
+
+	my $mask = sub { my $str = shift; $str =~ s/[^\n]/ /g; return $str; };
+
+	$code =~ s/(--[^\n]*|\/\*.*?\*\/|\bn?q'(?:\[.*?\]|\{.*?\}|\(.*?\)|<.*?>|([^\s\[\{\(<]).*?\2)'|'[^']*'|"[^"\n]*")/$mask->($1)/igse;
+	$code =~ s/\b(END\s+(?:IF|LOOP))\b/$mask->($1)/igse;
+	$code =~ s/\b(END\s+)CASE\b/$1    /igs;
+
+	return $code;
+}
+
+=head2 _follow_routine
+
+This function reads the next line of a routine and updates the part of the
+routine we are in: HEADER, DECLARE, CODE or END. The line must come from
+_mask_plsql_code().
+
+=cut
+
+sub _follow_routine
+{
+	my ($self, $routine, $line) = @_;
+
+	while ($line && $line =~ /([\(\);])|(?<![\w\$#\.])(IS|AS|BEGIN|CASE|END|EXTERNAL|LANGUAGE\s+(?:C|JAVA|JAVASCRIPT))(?![\w\$#])/ig)
+	{
+		my $token = $1 || uc($2);
+		if ($routine->{step} eq 'HEADER')
+		{
+			$routine->{level}++ if ($token eq '(');
+			$routine->{level}-- if ($token eq ')');
+			next if ($routine->{level});
+			# Forward declaration or external routine, there is no code
+			$routine->{step} = 'END' if ($token eq ';');
+			$routine->{step} = 'DECLARE' if ($token =~ /^[IA]S$/);
+		}
+		elsif ($routine->{step} eq 'DECLARE')
+		{
+			$routine->{step} = 'HEADER' if ($token =~ /^(?:EXTERNAL|LANGUAGE)/);
+			if ($token eq 'BEGIN')
+			{
+				$routine->{step} = 'CODE';
+				$routine->{level} = 1;
+			}
+		}
+		elsif ($routine->{step} eq 'CODE')
+		{
+			$routine->{level}++ if ($token =~ /^(?:BEGIN|CASE)$/);
+			$routine->{level}-- if ($token eq 'END');
+			$routine->{step} = 'END' if (!$routine->{level});
+		}
+	}
 }
 
 =head2 _convert_package
