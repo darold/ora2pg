@@ -2065,6 +2065,12 @@ sub _sql_type
 	{
 		return $self->{data_type}{"$type($len)"};
 	}
+	elsif ( $type eq 'DATE' && $len && exists $self->{data_type}{"DATE($len)"})
+	{
+		# Allow custom type rewrite for DATE(n), for example DATE(7) as
+		# an Oracle DATE has a DATA_LENGTH of 7 bytes.
+		return $self->{data_type}{"DATE($len)"};
+	}
 	elsif ( $type =~ /RAW/ )
 	{
 		$self->{use_uuid} = 1 if (($len && exists $self->{data_type}{"$type($len)"}) || ($default =~ /(SYS_GUID|$self->{uuid_function})/i));

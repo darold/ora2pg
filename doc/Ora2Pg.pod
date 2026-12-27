@@ -2149,6 +2149,12 @@ with bigint instead of numeric(38) add the following:
 
        DATA_TYPE       NUMBER(*\,0):bigint
 
+Oracle reports a length of 7 for the DATE columns of a table (DATE(7) in the
+output of SHOW_COLUMN), so these columns can also be rewritten with the DATE(7)
+type. For example, to export them as PostgreSQL date add the following:
+
+       DATA_TYPE       DATE(7):date
+
 You don't have to repeat all default type conversions. Instead just specify
 the ones you want to rewrite.
 
