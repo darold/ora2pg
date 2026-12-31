@@ -3720,8 +3720,15 @@ sub replace_outer_join
 	$str =~ s/(\S)(\%ORA2PG_COMMENT\d+\%)/$1 $2/g;
 
 	# When we have a right outer join, just rewrite it as a left join to simplify the translation work
-	if ($type eq 'right') {
-		$str =~ s/(\s+)([^\s]+)\s*(\%OUTERJOIN\d+\%)\s*(!=|<>|>=|<=|=|>|<|NOT LIKE|LIKE)\s*([^\s]+)/$1$5 $4 $2$3/isg;
+	if ($type eq 'right')
+	{
+		# The operands are swapped, so the comparison operator must be mirrored. LIKE has
+		# no mirrored form, use a marker to restore the order of its operands afterward.
+		my %mirror = ('<' => '>', '>' => '<', '<=' => '>=', '>=' => '<=');
+		# The right operand can be an expression, it goes up to the end of the predicate
+		my $end = qr/\s*(?:$|[;\)]|\%ORA2PG_COMMENT\d+\%|\b(?:AND|OR|START\s+WITH|CONNECT\s+BY|GROUP\s+BY|HAVING|ORDER\s+(?:SIBLINGS\s+)?BY|WITH|UNION|MINUS|EXCEPT|INTERSECT|FOR\s+UPDATE|FETCH|OFFSET|LIMIT|LOOP|THEN)\b)/is;
+		$str =~ s/([\s\(]+)([^\s\(]+\s*\%OUTERJOIN\d+\%)\s*(!=|<>|>=|<=|=|>|<)\s*(.+?)(?=$end)/"$1$4 " . ($mirror{$3} || $3) . " $2"/isge;
+		$str =~ s/([\s\(]+)([^\s\(]+\s*\%OUTERJOIN\d+\%)\s*(NOT LIKE|LIKE)\s*(.+?)(?=$end)/$1\%SWAPPED\%$4 $3 $2/isg;
 		return $str;
 	}
 
@@ -3780,6 +3787,7 @@ sub replace_outer_join
 		my @predicat = split(/\s*(\bAND\b|\bOR\b|\%ORA2PG_COMMENT\d+\%)\s*/i, $str);
 		my $id = 0;
 		my %other_join_clause = ();
+		my %other_join_predicat = ();
 		# Process only predicat with a obsolete join syntax (+) for now
 		for (my $i = 0; $i <= $#predicat; $i++)
 		{
@@ -3796,12 +3804,15 @@ sub replace_outer_join
 
 			# Split the predicat to retrieve left part, operator and right part
 			my ($l, $o, $r) = split(/\s*(!=|>=|<=|=|<>|<|>|NOT LIKE|LIKE)\s*/i, $where_clause);
+			# Restore the initial order of the operands when they can not be swapped
+			my $swapped = ($l =~ s/^\%SWAPPED\%//);
+			my $clause = sub { return $swapped ? "$r $o $l" : "$l $o $r"; };
 
 			# NEW / OLD pseudo table in triggers can not be part of a join
 			# clause. Move them int to the WHERE clause.
 			if ($l =~ /^(NEW|OLD)\./is)
 			{
-				$predicat[$i] =~ s/WHERE_CLAUSE$id / $l $o $r /s;
+				$predicat[$i] =~ s/WHERE_CLAUSE$id /" " . $clause->() . " "/se;
 				next;
 			}
 			$id++;
@@ -3830,7 +3841,7 @@ sub replace_outer_join
 			{
 				# Search for table.column in the subquery or function code
 				my $tmp_str = $l;
-				while ($tmp_str =~ s/\%SUBQUERY(\d+)\%/$class->{sub_parts}{$1}/is)
+				while ($tmp_str =~ s/\%SUBQUERY(\d+)\%/ $class->{sub_parts}{$1}/is)
 				{
 					if ($tmp_str =~ /\b([^\.\s]+\.[^\.\s]+)\.[^\.\s]+/
 						|| $tmp_str =~ /\b([^\.\s]+)\.[^\.\s]+/)
@@ -3861,7 +3872,8 @@ sub replace_outer_join
 					$lbl2 = $alias_of_table{$lbl2};
 				}
 				if (!$lbl1) {
-					push(@{$other_join_clause{$lbl2}}, "$l $o $r");
+					push(@{$other_join_clause{$lbl2}}, $clause->());
+					$other_join_predicat{$lbl2}{$i} = $clause->();
 					next;
 				}
 				# If the table/alias is not part of the from clause
@@ -3872,11 +3884,11 @@ sub replace_outer_join
 				$table_decl2 = $from_clause_list{$lbl2};
 				$table_decl2 .= " $lbl2" if ($lbl2 ne $from_clause_list{$lbl2});
 			}
-			elsif ($lbl1)
+			elsif ($lbl1 || $r =~ /\%SUBQUERY\d+\%/)
 			{
 				# Search for table.column in the subquery or function code
 				my $tmp_str = $r;
-				while ($tmp_str =~ s/\%SUBQUERY(\d+)\%/$class->{sub_parts}{$1}/is)
+				while ($tmp_str =~ s/\%SUBQUERY(\d+)\%/ $class->{sub_parts}{$1}/is)
 				{
 					if ($tmp_str =~ /\b([^\.\s]+\.[^\.\s]+)\.[^\.\s]+/
 						|| $tmp_str =~ /\b([^\.\s]+)\.[^\.\s]+/)
@@ -3892,9 +3904,17 @@ sub replace_outer_join
 						$table_decl2 .= " $lbl2" if ($lbl2 ne $from_clause_list{$lbl2});
 					}
 				}
+				# Constant condition on a function call, ex: 'X' = upper(b.col)
+				if (!$lbl1 && $lbl2)
+				{
+					push(@{$other_join_clause{$lbl2}}, $clause->());
+					$other_join_predicat{$lbl2}{$i} = $clause->();
+					next;
+				}
 				if (!$lbl2 )
 				{
-					push(@{$other_join_clause{$lbl1}}, "$l $o $r");
+					push(@{$other_join_clause{$lbl1}}, $clause->());
+					$other_join_predicat{$lbl1}{$i} = $clause->();
 					next;
 				}
 			}
@@ -3907,12 +3927,12 @@ sub replace_outer_join
 				$table_decl1 =~ s/\s*\%ORA2PG_COMMENT\d+\%\s*//igs;
 				push(@outer_clauses, (split(/\s/, $table_decl1))[1] || $table_decl1);
 				$final_from_clause{"$lbl1;$lbl2"}{position} = $i;
-				push(@{$final_from_clause{"$lbl1;$lbl2"}{clause}{$table_decl2}{predicat}}, "$l $o $r");
+				push(@{$final_from_clause{"$lbl1;$lbl2"}{clause}{$table_decl2}{predicat}}, $clause->());
 			}
 			else
 			{
 				$final_from_clause{"$lbl1;$lbl2"}{position} = $i;
-				push(@{$final_from_clause{"$lbl1;$lbl2"}{clause}{$table_decl2}{predicat}}, "$l $o $r");
+				push(@{$final_from_clause{"$lbl1;$lbl2"}{clause}{$table_decl2}{predicat}}, $clause->());
 				if (!exists $final_from_clause{"$lbl1;$lbl2"}{clause}{$table_decl2}{$type}) {
 					$final_from_clause{"$lbl1;$lbl2"}{clause}{$table_decl2}{$type} = $table_decl1;
 				}
@@ -3922,6 +3942,12 @@ sub replace_outer_join
 			} else {
 				$final_from_clause{"$lbl1;$lbl2"}{clause}{$table_decl1}{position} = $i;
 			}
+		}
+		# When the table is not outer joined the condition is a filter like any other
+		my %outer_joined = map { (split(/;/, $_))[1] => 1 } keys %final_from_clause;
+		foreach my $t (grep { !$outer_joined{$_} } keys %other_join_predicat)
+		{
+			$predicat[$_] = " $other_join_predicat{$t}{$_}" foreach (keys %{$other_join_predicat{$t}});
 		}
 		$str = $start_query . join(' ', @predicat) . ' ' . $end_query;
 
@@ -4005,6 +4031,9 @@ sub replace_outer_join
 		$from_clause =~ s/,\s*$/ /s;
 		$str =~ s/FROM FROM_CLAUSE/FROM $from_clause/s;
 	}
+
+	# Query not rewritten, restore the initial order of the operands
+	$str =~ s/\%SWAPPED\%(.+?)\s+(NOT LIKE|LIKE)\s+([^\s]+\s*\%OUTERJOIN\d+\%)/$3 $2 $1/isg;
 
 	return $str;
 }
