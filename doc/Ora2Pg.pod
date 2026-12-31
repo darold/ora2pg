@@ -2035,6 +2035,22 @@ Enable this directive if you don't want to export all data based on current
 SCN. By default Ora2Pg get first the current SCN and then retrieve all table
 data using this SCN to be consistant in case of data modification.
 
+=item NORMALIZE_NUMBER
+
+Some old Oracle databases hold NUMBER values whose stored form ends with
+redundant zero digits. Oracle can not convert them to text and DBD::Oracle
+returns them as NULL without any error, so they are exported as NULL. Enable
+this directive to rebuild these values when data are read from Oracle with the
+COPY, INSERT and TEST_DATA actions. It has no effect on data read through
+oracle_fdw and on columns with a TRANSFORM_VALUE or a REPLACE_QUERY.
+
+Disabled by default because each NUMBER and FLOAT value has to be checked, which
+makes the reading of numeric columns two to three times slower. The following
+query can be used to look for such values in a column:
+
+    SELECT COUNT(*) FROM mytable WHERE DUMP(col) LIKE '%,1'
+        OR DUMP(col) LIKE '%,101' OR DUMP(col) LIKE '%,101,102';
+
 =back
 
 When using Ora2Pg export type INSERT or COPY to dump data to a file and

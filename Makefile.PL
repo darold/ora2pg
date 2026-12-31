@@ -1119,6 +1119,11 @@ DATA_VALIDATION_ERROR		10
 # using this SCN to be consistent in case there's modification on the data.
 NO_START_SCN	0
 
+# Enable this directive to export the NUMBER values that Oracle can not convert
+# to text because their stored form ends with redundant zeros. Without it they
+# are silently exported as NULL. It slows down the reading of numeric columns.
+NORMALIZE_NUMBER	0
+
 #------------------------------------------------------------------------------
 # PERFORMANCE SECTION (Control export/import performances)
 #------------------------------------------------------------------------------

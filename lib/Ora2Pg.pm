@@ -1143,6 +1143,7 @@ sub _init
 
 	# Change the varchar max length value
 	$self->{double_max_varchar} ||= 0;
+	$self->{normalize_number} ||= 0;
 
 	# Default degree for Oracle parallelism
 	if ($self->{default_parallelism_degree} eq '') {
@@ -12658,6 +12659,32 @@ sub _extract_sequence_info
 }
 
 
+=head2 _normalize_number
+
+This function returns the SQL expression used to read an Oracle NUMBER whose
+stored form ends with redundant zero digit pairs. Oracle fails to convert such
+a value to text and DBD::Oracle returns undef without any error, so it would be
+exported as NULL.
+
+A digit pair is stored as pair+1 in a positive number and as 101-pair in a
+negative one, that is followed by a 102 terminator when there is room for it.
+A trailing zero pair is then a last byte of 1 or 101, which is never found in a
+normalized number. DUMP() is used for the test because UTL_RAW must only be
+called on the values to fix: it raises an error on NULL.
+
+=cut
+
+sub _normalize_number
+{
+	my ($self, $col) = @_;
+
+	my $raw = "RAWTOHEX(UTL_RAW.CAST_FROM_NUMBER($col))";
+
+	return "CASE WHEN DUMP($col) LIKE '%,1' OR DUMP($col) LIKE '%,101' OR DUMP($col) LIKE '%,101,102'"
+		. " THEN UTL_RAW.CAST_TO_NUMBER(HEXTORAW(REGEXP_REPLACE(REGEXP_REPLACE($raw, '(01)+\$'), '(65)+(66)?\$', '66')))"
+		. " ELSE $col END";
+}
+
 =head2 _howto_get_data TABLE
 
 This function implements an Oracle-native data extraction.
@@ -12972,6 +12999,13 @@ sub _howto_get_data
 				} else {
 					$str .= "$alias.$name->[$k],";
 				}
+			}
+			# Rebuild numbers that Oracle can not convert to text
+			elsif ( $self->{normalize_number} && !$self->{is_mysql} && !$self->{is_mssql} && $src_type->[$k] =~ /^(NUMBER|FLOAT)\b/i )
+			{
+				my $colnm = $name->[$k];
+				$colnm =~ s/^[^\.]+\.//;
+				$str .= $self->_normalize_number("$alias.$name->[$k]") . " AS $colnm,";
 			}
 			else
 			{
