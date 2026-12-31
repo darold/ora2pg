@@ -369,6 +369,8 @@ sub createCollection
 		} elsif ( ($etype == $SDO_ETYPE{POLYGON}) || ($etype == $SDO_ETYPE{POLYGON_EXTERIOR}) || ($etype == $SDO_ETYPE{POLYGON_INTERIOR}) ) {
 
 			$geom = $self->createPolygon($i, $coords);
+			# Skip interior rings, they are part of the polygon
+			$i = $self->lastInteriorRing($i) if ($etype != $SDO_ETYPE{POLYGON_INTERIOR});
 		} elsif ( ($etype == $SDO_ETYPE{COMPOUND_POLYGON_EXTERIOR}) || ($etype == $SDO_ETYPE{COMPOUND_POLYGON_INTERIOR}) ) {
 			$geom = $self->createCompoundPolygon($i, $coords);
 			# Skip elements
@@ -424,7 +426,7 @@ sub createMultiPolygon
 
 		if (($etype == $SDO_ETYPE{POLYGON}) || ($etype == $SDO_ETYPE{POLYGON_EXTERIOR})) {
 			my $poly = $self->createPolygon($i, $coords);
-			$poly =~ s/POLYGON$self->{geometry}{suffix} //;
+			$poly =~ s/^POLYGON$self->{geometry}{suffix} //;
 			if ($etype != $self->eType($i-1)) {
 				if ( ($etype = $SDO_ETYPE{POLYGON_INTERIOR}) && ($SDO_ETYPE{POLYGON_EXTERIOR} == $self->eType($i-1)) ) {
 					$poly =~ s/^\(//;
@@ -432,13 +434,15 @@ sub createMultiPolygon
 				}
 			}
 			push(@list, $poly);
-			# Skip interior rings
-			while ($self->eType($i+1) == $SDO_ETYPE{POLYGON_INTERIOR}) {
-				$i++;
-			}
+			# Skip interior rings, they are part of the polygon
+			$i = $self->lastInteriorRing($i);
 		} else { # not a Polygon - get out here
 			$cont = 0;
 		}
+	}
+
+	if (grep(/^CURVEPOLYGON/, @list)) {
+		return "MULTISURFACE$self->{geometry}{suffix} (" . join(', ', @list) . ')';
 	}
 
 	return "MULTIPOLYGON$self->{geometry}{suffix} (" . join(', ', @list) . ')';
@@ -569,19 +573,54 @@ sub createPolygon
 		$self->logit("ERROR: SDO_ELEM_INFO starting offset $sOffset inconsistent with COORDINATES length " . (($#{$coords} + 1) * $self->{geometry}{dim}) );
         }
 
-	my $poly = '';
-	if ($interpretation == 1 ) {
-		$poly = "POLYGON$self->{geometry}{suffix} (" . $self->createLinearRing($elemIndex, $coords).")";
-	} elsif ($interpretation == 2) {
-		$poly = "CURVEPOLYGON$self->{geometry}{suffix} (" . $self->createLinearRing($elemIndex, $coords).")";
-	} elsif ($interpretation == 3) {
-		$poly = "POLYGON$self->{geometry}{suffix} (" . $self->createRectangle($elemIndex, $coords).")";
+	my @rings = ();
+	if ($interpretation == 3) {
+		push(@rings, $self->createRectangle($elemIndex, $coords));
 	} else {
-		$self->logit("ERROR: Unsupported polygon type with interpretation $interpretation probably mangled");
-		$poly = "POLYGON$self->{geometry}{suffix} (" . $self->createLinearRing($elemIndex, $coords).")";
+		if ($interpretation != 1 && $interpretation != 2) {
+			$self->logit("ERROR: Unsupported polygon type with interpretation $interpretation probably mangled");
+		}
+		push(@rings, $self->createLinearRing($elemIndex, $coords));
 	}
 
-	return $poly;
+	# Add the interior rings (holes) that follow the exterior ring
+	if ($etype != $SDO_ETYPE{POLYGON_INTERIOR})
+	{
+		my $last = $self->lastInteriorRing($elemIndex);
+		for (my $i = $elemIndex + 1; $i <= $last; $i++)
+		{
+			# Exclude type 0 (zero) element
+			next if ($self->eType($i) == 0);
+			if ($self->interpretation($i) > 3) {
+				$self->logit("ERROR: Unsupported interior ring with interpretation " . $self->interpretation($i) . " probably mangled");
+			}
+			push(@rings, $self->createLinearRing($i, $coords));
+		}
+	}
+
+	my $type = 'POLYGON';
+	$type = 'CURVEPOLYGON' if (grep(/^CIRCULARSTRING/, @rings));
+
+	return "$type$self->{geometry}{suffix} (" . join(', ', @rings) . ')';
+}
+
+# Get the index of the last interior ring of the polygon starting at elemIndex,
+# or elemIndex if the polygon has no interior ring.
+sub lastInteriorRing
+{
+	my ($self, $elemIndex) = @_;
+
+	my $last = $elemIndex;
+	for (my $i = $elemIndex + 1; ; $i++)
+	{
+		my $etype = $self->eType($i);
+		# Exclude type 0 (zero) element
+		next if ($etype == 0);
+		last if ($etype != $SDO_ETYPE{POLYGON_INTERIOR});
+		$last = $i;
+	}
+
+	return $last;
 }
 
 # Create CompoundPolygon
@@ -733,7 +772,7 @@ sub createLinearRing
 		}
 	}
 
-	if (($etype == $SDO_ETYPE{POLYGON_EXTERIOR}) && ($interpretation == 2)) {
+	if ( (($etype == $SDO_ETYPE{POLYGON_EXTERIOR}) || ($etype == $SDO_ETYPE{POLYGON_INTERIOR})) && ($interpretation == 2) ) {
 		$ring = "CIRCULARSTRING$self->{geometry}{suffix} (" . $ring . ')';
 	} elsif (($etype == $SDO_ETYPE{COMPOUND_POLYGON_EXTERIOR}) && ($interpretation == 2)) {
 		$ring = "COMPOUNDCURVE$self->{geometry}{suffix} (" . $ring . ')';
